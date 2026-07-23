@@ -1,8 +1,7 @@
 #include "LLMClient.hpp"
 #include "Types.hpp"
-#include "Utils.hpp"
 #include "Logger.hpp"
-#include <curl/curl.h>
+#include "CurlHttpClient.hpp"
 #include <cstdlib>
 #include <filesystem>
 #if __has_include(<jsoncpp/json/json.h>)
@@ -18,34 +17,12 @@
 #include <algorithm>
 #include <string>
 #include <utility>
+#include <vector>
 
-// Helper function to write the response from curl into a string
-static size_t WriteCallback(void *contents, size_t size, size_t nmemb, std::string *response)
-{
-    size_t totalSize = size * nmemb;
-    response->append(static_cast<const char*>(contents), totalSize);
-    return totalSize;
-}
+using curl_http::escape_json;
 
 namespace {
 std::string trim_ws(const std::string& value);
-
-std::string escape_json(const std::string& input) {
-    std::string out;
-    out.reserve(input.size() * 2);
-    for (char c : input) {
-        switch (c) {
-            case '"': out += "\\\""; break;
-            case '\\': out += "\\\\"; break;
-            case '\n': out += "\\n"; break;
-            case '\r': out += "\\r"; break;
-            case '\t': out += "\\t"; break;
-            default:
-                out += c;
-        }
-    }
-    return out;
-}
 
 long resolve_custom_timeout_seconds() {
     const char* env = std::getenv("AI_FILE_SORTER_CUSTOM_LLM_TIMEOUT");
@@ -93,112 +70,6 @@ bool ends_with(const std::string& value, const std::string& suffix) {
         return false;
     }
     return std::equal(suffix.rbegin(), suffix.rend(), value.rbegin());
-}
-
-struct CurlRequest {
-    CURL* handle{nullptr};
-    curl_slist* headers{nullptr};
-
-    CurlRequest() = default;
-    CurlRequest(const CurlRequest&) = delete;
-    CurlRequest& operator=(const CurlRequest&) = delete;
-
-    CurlRequest(CurlRequest&& other) noexcept
-        : handle(other.handle),
-          headers(other.headers)
-    {
-        other.handle = nullptr;
-        other.headers = nullptr;
-    }
-
-    CurlRequest& operator=(CurlRequest&& other) noexcept
-    {
-        if (this != &other) {
-            cleanup();
-            handle = other.handle;
-            headers = other.headers;
-            other.handle = nullptr;
-            other.headers = nullptr;
-        }
-        return *this;
-    }
-
-    ~CurlRequest() {
-        cleanup();
-    }
-
-private:
-    void cleanup()
-    {
-        if (handle) {
-            curl_easy_cleanup(handle);
-            handle = nullptr;
-        }
-        if (headers) {
-            curl_slist_free_all(headers);
-            headers = nullptr;
-        }
-    }
-};
-
-CurlRequest create_curl_request(const std::shared_ptr<spdlog::logger>& logger)
-{
-    CurlRequest request;
-    request.handle = curl_easy_init();
-    if (!request.handle) {
-        if (logger) {
-            logger->critical("Failed to initialize cURL handle for remote request");
-        }
-        throw std::runtime_error("Initialization Error: Failed to initialize cURL.");
-    }
-
-#ifdef _WIN32
-    try {
-        const auto cert_path = Utils::ensure_ca_bundle();
-        curl_easy_setopt(request.handle, CURLOPT_CAINFO, cert_path.string().c_str());
-    } catch (const std::exception& ex) {
-        throw std::runtime_error(std::string("Failed to stage CA bundle: ") + ex.what());
-    }
-#endif
-    return request;
-}
-
-void configure_request_payload(CurlRequest& request,
-                               const std::string& api_url,
-                               const std::string& payload,
-                               const std::string& api_key,
-                               long timeout_seconds,
-                               std::string& response_buffer)
-{
-    curl_easy_setopt(request.handle, CURLOPT_URL, api_url.c_str());
-    curl_easy_setopt(request.handle, CURLOPT_POST, 1L);
-    curl_easy_setopt(request.handle, CURLOPT_TIMEOUT, timeout_seconds);
-
-    request.headers = curl_slist_append(request.headers, "Content-Type: application/json");
-    if (!api_key.empty()) {
-        const std::string auth = "Authorization: Bearer " + api_key;
-        request.headers = curl_slist_append(request.headers, auth.c_str());
-    }
-    curl_easy_setopt(request.handle, CURLOPT_HTTPHEADER, request.headers);
-
-    curl_easy_setopt(request.handle, CURLOPT_POSTFIELDS, payload.c_str());
-    curl_easy_setopt(request.handle, CURLOPT_WRITEFUNCTION, WriteCallback);
-    curl_easy_setopt(request.handle, CURLOPT_WRITEDATA, &response_buffer);
-}
-
-long perform_request(CurlRequest& request, const std::shared_ptr<spdlog::logger>& logger)
-{
-    const CURLcode res = curl_easy_perform(request.handle);
-    if (res != CURLE_OK) {
-        if (logger) {
-            logger->error("cURL request failed: {}", curl_easy_strerror(res));
-        }
-        throw std::runtime_error("Network Error: " + std::string(curl_easy_strerror(res)));
-    }
-
-    long http_code = 0;
-    curl_easy_getinfo(request.handle, CURLINFO_RESPONSE_CODE, &http_code);
-    return http_code;
 }
 
 std::string parse_category_response(const std::string& payload,
@@ -259,10 +130,16 @@ std::string LLMClient::send_api_request(std::string json_payload) {
         logger->debug("Dispatching remote LLM request to {}", api_url);
     }
 
-    CurlRequest request = create_curl_request(logger);
-    configure_request_payload(request, api_url, json_payload, api_key, resolve_timeout_seconds(base_url), response_string);
+    std::vector<std::string> extra_headers;
+    if (!api_key.empty()) {
+        extra_headers.push_back("Authorization: Bearer " + api_key);
+    }
 
-    const long http_code = perform_request(request, logger);
+    curl_http::CurlRequest request = curl_http::create_curl_request(logger);
+    curl_http::configure_json_post(request, api_url, json_payload, resolve_timeout_seconds(base_url),
+                                   extra_headers, response_string);
+
+    const long http_code = curl_http::perform_request(request, logger);
     return parse_category_response(response_string, http_code, logger);
 }
 
