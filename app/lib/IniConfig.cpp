@@ -1,8 +1,10 @@
 #include "IniConfig.hpp"
 #include "Logger.hpp"
 #include <cstdio>
+#include <filesystem>
 #include <iostream>
 #include <optional>
+#include <system_error>
 #include <utility>
 #include <spdlog/spdlog.h>
 #include <spdlog/fmt/fmt.h>
@@ -115,6 +117,23 @@ bool IniConfig::save(const std::string &filename) const
             file << pair.first << " = " << pair.second << "\n";
         }
         file << "\n";
+    }
+
+    file.close();
+
+    // The config file holds secrets (API keys), so restrict it to the owner
+    // only (0600) instead of the process umask default, which is commonly
+    // world-readable (0644) on POSIX systems.
+    std::error_code perm_ec;
+    std::filesystem::permissions(
+        filename,
+        std::filesystem::perms::owner_read | std::filesystem::perms::owner_write,
+        std::filesystem::perm_options::replace,
+        perm_ec);
+    if (perm_ec) {
+        ini_log(spdlog::level::warn,
+                "Failed to restrict permissions on config file '{}': {}",
+                filename, perm_ec.message());
     }
 
     return true;
