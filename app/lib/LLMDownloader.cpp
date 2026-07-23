@@ -745,7 +745,9 @@ void LLMDownloader::set_download_url(const std::string& new_url) {
     try {
         set_download_destination();
     } catch (const std::exception& ex) {
-        // Log errors
+        if (auto logger = Logger::get_logger("core_logger")) {
+            logger->error("Failed to set download destination for URL '{}': {}", new_url, ex.what());
+        }
     }
 }
 
