@@ -37,6 +37,15 @@ bool contains_only_allowed_chars(const std::string& value) {
     return true;
 }
 
+// A component consisting solely of dots (".", "..", "...") is either a
+// current/parent directory reference or otherwise unusable as a real path
+// segment. Allowing "."/".." would let a category, subcategory, or suggested
+// file name escape the destination directory (path traversal).
+bool is_dot_component(const std::string& value) {
+    return !value.empty() &&
+           value.find_first_not_of('.') == std::string::npos;
+}
+
 bool has_leading_or_trailing_space_or_dot(const std::string& value) {
     if (value.empty()) {
         return false;
@@ -95,6 +104,33 @@ bool validate_labels(const std::string& category,
     }
     if (has_leading_or_trailing_space_or_dot(category) || has_leading_or_trailing_space_or_dot(subcategory)) {
         error = "Category or subcategory has leading/trailing space or dot";
+        return false;
+    }
+    if (is_dot_component(category) || is_dot_component(subcategory)) {
+        error = "Category or subcategory is a directory traversal component";
+        return false;
+    }
+    return true;
+}
+
+// The destination file name is used directly as the final path segment, so it
+// must be a single, safe file name: no path separators, no control characters,
+// and not a "."/".." traversal component.
+bool validate_destination_name(const std::string& destination_name, std::string& error) {
+    if (destination_name.empty()) {
+        error = "Destination file name is empty";
+        return false;
+    }
+    if (!contains_only_allowed_chars(destination_name)) {
+        error = "Destination file name contains disallowed characters";
+        return false;
+    }
+    if (has_leading_or_trailing_space_or_dot(destination_name)) {
+        error = "Destination file name has leading/trailing space";
+        return false;
+    }
+    if (is_dot_component(destination_name)) {
+        error = "Destination file name is a directory traversal component";
         return false;
     }
     return true;
@@ -194,6 +230,13 @@ MovableCategorizedFile::MovableCategorizedFile(
                           dir_path, category, subcategory, file_name, validation_error);
         }
         throw std::runtime_error("Invalid category/subcategory: " + validation_error);
+    }
+    if (!validate_destination_name(destination_file_name, validation_error)) {
+        if (auto logger = Logger::get_logger("core_logger")) {
+            logger->error("Invalid destination file name while constructing MovableCategorizedFile (dir='{}', category='{}', subcategory='{}', destination='{}'): {}",
+                          dir_path, category, subcategory, destination_file_name, validation_error);
+        }
+        throw std::runtime_error("Invalid destination file name: " + validation_error);
     }
     if (dir_path.empty() || category.empty() || subcategory.empty() || file_name.empty()) {
         if (auto logger = Logger::get_logger("core_logger")) {
