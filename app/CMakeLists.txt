@@ -1301,6 +1301,10 @@ if(AI_FILE_SORTER_BUILD_TESTS)
         "${CMAKE_CURRENT_SOURCE_DIR}/../tests/unit/test_media_rename_metadata_service.cpp"
         "${CMAKE_CURRENT_SOURCE_DIR}/../tests/unit/test_single_instance_coordinator.cpp"
         "${CMAKE_CURRENT_SOURCE_DIR}/../tests/unit/test_windows_cuda_probe.cpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/../tests/unit/test_ini_config.cpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/../tests/unit/test_cloud_path_support.cpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/../tests/unit/test_file_category_policy.cpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/../tests/unit/test_artifact_category_policy.cpp"
     )
 
     add_executable(aifs_storage_plugin_stub
